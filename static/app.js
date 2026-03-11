@@ -8,7 +8,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const dimSelect = document.getElementById('dim-select');
     const loadingOverlay = document.getElementById('loading-overlay');
     const plotContainer = document.getElementById('plot-container');
-    
+
     const editPanel = document.getElementById('edit-panel');
     const editId = document.getElementById('edit-id');
     const editTag = document.getElementById('edit-tag');
@@ -17,6 +17,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let currentPlotData = [];
     let currentDimensions = 2;
+    let chartInstance = null;
+
+    window.addEventListener('resize', () => {
+        if (chartInstance) chartInstance.resize();
+    });
 
     // Drag and Drop logic
     ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
@@ -39,11 +44,11 @@ document.addEventListener('DOMContentLoaded', () => {
     dropZone.addEventListener('drop', (e) => {
         const dt = e.dataTransfer;
         const files = dt.files;
-        if(files.length) handleFile(files[0]);
+        if (files.length) handleFile(files[0]);
     });
 
-    fileInput.addEventListener('change', function() {
-        if(this.files.length) handleFile(this.files[0]);
+    fileInput.addEventListener('change', function () {
+        if (this.files.length) handleFile(this.files[0]);
     });
 
     async function handleFile(file) {
@@ -54,18 +59,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const formData = new FormData();
         formData.append('file', file);
-        
+
         setStatus(uploadStatus, 'Uploading...');
-        
+
         try {
             const res = await fetch('/upload', { method: 'POST', body: formData });
             const data = await res.json();
-            
+
             if (res.ok) {
                 setStatus(uploadStatus, data.message);
                 processBtn.disabled = false;
                 // Clear previous plot if any
-                Plotly.purge(plotContainer);
+                if (chartInstance) {
+                    chartInstance.dispose();
+                    chartInstance = null;
+                }
+                plotContainer.innerHTML = '';
                 editPanel.style.display = 'none';
             } else {
                 setStatus(uploadStatus, data.detail || 'Upload failed', true);
@@ -78,11 +87,11 @@ document.addEventListener('DOMContentLoaded', () => {
     processBtn.addEventListener('click', async () => {
         const algo = algoSelect.value;
         const dims = parseInt(dimSelect.value, 10);
-        
+
         loadingOverlay.style.display = 'flex';
         setStatus(processStatus, 'Processing...');
         editPanel.style.display = 'none';
-        
+
         try {
             const res = await fetch('/process', {
                 method: 'POST',
@@ -90,7 +99,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 body: JSON.stringify({ algorithm: algo, dimensions: dims })
             });
             const data = await res.json();
-            
+
             if (res.ok) {
                 setStatus(processStatus, 'Rendering plot...');
                 currentPlotData = data.data;
@@ -110,65 +119,108 @@ document.addEventListener('DOMContentLoaded', () => {
     function renderPlot() {
         if (!currentPlotData || currentPlotData.length === 0) return;
 
+        if (chartInstance) {
+            chartInstance.dispose();
+        }
+        chartInstance = echarts.init(plotContainer);
+
         // Group data by tags
         const tracesMap = {};
-        
+
         currentPlotData.forEach((point, i) => {
             const t = point.tag || 'Unknown';
             if (!tracesMap[t]) {
                 tracesMap[t] = {
-                    x: [], y: [], z: [],
-                    text: [], customdata: [],
-                    mode: 'markers',
-                    type: currentDimensions === 3 ? 'scatter3d' : 'scattergl',
                     name: t,
-                    marker: { size: currentDimensions === 3 ? 5 : 8, opacity: 0.8 }
+                    type: currentDimensions === 3 ? 'scatter3D' : 'scatter',
+                    symbolSize: currentDimensions === 3 ? 6 : 8,
+                    itemStyle: { opacity: 0.8 },
+                    data: []
                 };
             }
-            
-            tracesMap[t].x.push(point.coords[0]);
-            tracesMap[t].y.push(point.coords[1]);
-            if(currentDimensions === 3) tracesMap[t].z.push(point.coords[2]);
-            
-            tracesMap[t].text.push(`ID: ${point.id}<br>Tag: ${t}<br>Msg: ${point.message}`);
-            // Store original point properties in customdata
-            tracesMap[t].customdata.push({ id: point.id, msg: point.message });
+
+            const dataItem = {
+                value: [point.coords[0], point.coords[1]],
+                customData: { id: point.id, msg: point.message, tag: t }
+            };
+
+            if (currentDimensions === 3) {
+                dataItem.value.push(point.coords[2]);
+            }
+
+            tracesMap[t].data.push(dataItem);
         });
 
-        const traces = Object.values(tracesMap);
+        const series = Object.values(tracesMap);
 
-        const layout = {
-            plot_bgcolor: 'rgba(0,0,0,0)',
-            paper_bgcolor: 'rgba(0,0,0,0)',
-            font: { color: '#e2e8f0', family: "'Inter', sans-serif" },
-            margin: { t: 40, l: 40, r: 40, b: 40 },
-            hovermode: 'closest',
-            showlegend: true,
-            legend: { x: 1, y: 1, font: { color: '#e2e8f0' }, bgcolor: 'rgba(15,17,21,0.5)' },
-            scene: {
-                xaxis: { backgroundcolor: "rgba(0,0,0,0)", gridcolor: "#334155", zerolinecolor: "#334155" },
-                yaxis: { backgroundcolor: "rgba(0,0,0,0)", gridcolor: "#334155", zerolinecolor: "#334155" },
-                zaxis: { backgroundcolor: "rgba(0,0,0,0)", gridcolor: "#334155", zerolinecolor: "#334155" }
+        const option = {
+            backgroundColor: 'transparent',
+            textStyle: { fontFamily: "'Inter', sans-serif" },
+            legend: {
+                textStyle: { color: '#e2e8f0' },
+                top: 20,
+                right: 20,
+                orient: 'vertical',
+                backgroundColor: 'rgba(15,17,21,0.5)',
+                padding: 10,
+                borderRadius: 4,
+                type: 'scroll'
             },
-            xaxis: { gridcolor: "#334155", zerolinecolor: "#6366f1", zerolinewidth: 2 },
-            yaxis: { gridcolor: "#334155", zerolinecolor: "#6366f1", zerolinewidth: 2 }
+            tooltip: {
+                trigger: 'item',
+                backgroundColor: 'rgba(15,17,21,0.9)',
+                borderColor: '#334155',
+                textStyle: { color: '#e2e8f0' },
+                formatter: function (params) {
+                    const cd = params.data.customData;
+                    if (!cd) return '';
+                    return `ID: ${cd.id}<br>Tag: ${cd.tag}<br>Msg: ${cd.msg}`;
+                }
+            },
+            series: series
         };
 
-        const config = { responsive: true, displayModeBar: true };
+        if (currentDimensions === 3) {
+            option.grid3D = {
+                viewControl: { projection: 'perspective' },
+                environment: 'auto',
+                axisLine: { lineStyle: { color: '#334155' } },
+                axisLabel: { textStyle: { color: '#e2e8f0' } },
+                axisPointer: { lineStyle: { color: '#6366f1' } }
+            };
+            option.xAxis3D = { name: 'X', splitLine: { lineStyle: { color: '#334155' } } };
+            option.yAxis3D = { name: 'Y', splitLine: { lineStyle: { color: '#334155' } } };
+            option.zAxis3D = { name: 'Z', splitLine: { lineStyle: { color: '#334155' } } };
+        } else {
+            option.grid = {
+                left: 40, right: 120, bottom: 40, top: 40,
+                containLabel: true
+            };
+            option.xAxis = {
+                type: 'value',
+                splitLine: { lineStyle: { color: '#334155' } },
+                axisLine: { lineStyle: { color: '#6366f1' } },
+                axisLabel: { color: '#e2e8f0' }
+            };
+            option.yAxis = {
+                type: 'value',
+                splitLine: { lineStyle: { color: '#334155' } },
+                axisLine: { lineStyle: { color: '#6366f1' } },
+                axisLabel: { color: '#e2e8f0' }
+            };
+        }
 
-        Plotly.newPlot(plotContainer, traces, layout, config);
+        chartInstance.setOption(option);
 
         // Setup click handler
-        plotContainer.on('plotly_click', (data) => {
-            if (data.points.length > 0) {
-                const pt = data.points[0];
-                const cd = pt.customdata;
-                const traceName = pt.data.name; // Tag
-                
+        chartInstance.on('click', (params) => {
+            if (params.data && params.data.customData) {
+                const cd = params.data.customData;
+
                 editId.value = cd.id;
-                editTag.value = traceName;
+                editTag.value = cd.tag;
                 editMessage.value = cd.msg;
-                
+
                 editPanel.style.display = 'flex';
                 saveBtn.textContent = 'Save Changes';
                 saveBtn.disabled = false;
@@ -180,10 +232,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const updatedId = editId.value;
         const updatedTag = editTag.value;
         const updatedMsg = editMessage.value;
-        
+
         saveBtn.disabled = true;
         saveBtn.textContent = 'Saving...';
-        
+
         try {
             const res = await fetch('/update_tag', {
                 method: 'POST',
@@ -191,11 +243,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 body: JSON.stringify({ id: updatedId, tag: updatedTag, message: updatedMsg })
             });
             const data = await res.json();
-            
+
             if (res.ok) {
                 saveBtn.textContent = 'Saved!';
                 setTimeout(() => { saveBtn.textContent = 'Save Changes'; saveBtn.disabled = false; }, 2000);
-                
+
                 // Update local data
                 const pt = currentPlotData.find(p => p.id === updatedId);
                 if (pt) {
@@ -218,7 +270,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function setStatus(el, msg, isError = false) {
         el.textContent = msg;
-        if(isError) el.classList.add('error');
+        if (isError) el.classList.add('error');
         else el.classList.remove('error');
     }
 });
