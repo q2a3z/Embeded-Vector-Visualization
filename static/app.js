@@ -253,6 +253,15 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
 
+        // Close edit panel when clicking on an empty area
+        chartInstance.getZr().on('click', (event) => {
+            // If there's no target, we clicked on empty space
+            if (!event.target) {
+                editPanel.style.display = 'none';
+                editId.dataset.selectedIds = "";
+            }
+        });
+
         const tags = Object.keys(tracesMap);
         if (tags.length > 0) {
             tagColorsList.innerHTML = '';
@@ -420,7 +429,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 setTimeout(() => { 
                     saveBtn.textContent = isMultiple ? `Save Changes (${selectedIds.length})` : 'Save Changes'; 
                     saveBtn.disabled = false; 
-                }, 2000);
+                    editPanel.style.display = 'none';
+                }, 1000);
 
                 // Update local data
                 selectedIds.forEach(id => {
