@@ -1,0 +1,136 @@
+from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+import pandas as pd
+import numpy as np
+import io
+import uuid
+from sklearn.decomposition import PCA
+from sklearn.manifold import TSNE
+
+app = FastAPI(title="Embedded Vector Visualization", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# In-memory data store for the uploaded session
+session_data = []
+
+class ProcessRequest(BaseModel):
+    algorithm: str # 'pca' or 'tsne'
+    dimensions: int # 2 or 3
+
+class UpdateTagRequest(BaseModel):
+    id: str
+    tag: str
+    message: str
+
+@app.post("/upload")
+async def upload_data(file: UploadFile = File(...)):
+    global session_data
+    content = await file.read()
+    try:
+        if file.filename.endswith('.csv'):
+            df = pd.read_csv(io.BytesIO(content))
+        elif file.filename.endswith('.json'):
+            df = pd.read_json(io.BytesIO(content))
+        else:
+            raise HTTPException(status_code=400, detail="Only CSV or JSON files are allowed.")
+            
+        # Standardize metadata columns if they don't exist
+        for col in ['id', 'tag', 'message']:
+            if col not in df.columns:
+                if col == 'id':
+                    df['id'] = [str(uuid.uuid4()) for _ in range(len(df))]
+                else:
+                    df[col] = ''
+        
+        # Make sure tag and message are strings
+        df['tag'] = df['tag'].fillna('Unknown').astype(str)
+        df['message'] = df['message'].fillna('No message').astype(str)
+        
+        session_data = df.to_dict(orient='records')
+        return {"status": "success", "count": len(session_data), "message": f"Successfully loaded {len(session_data)} vectors."}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/process")
+async def process_vectors(request: ProcessRequest):
+    global session_data
+    if not session_data:
+        raise HTTPException(status_code=400, detail="No data uploaded. Please upload a file first.")
+        
+    df = pd.DataFrame(session_data)
+    
+    # Try to identify numeric columns for vector data
+    # Assuming columns other than id, tag, message are vectors
+    exclude_cols = ['id', 'tag', 'message']
+    vector_cols = [c for c in df.columns if c not in exclude_cols and pd.api.types.is_numeric_dtype(df[c])]
+    
+    if not vector_cols:
+        raise HTTPException(status_code=400, detail="Could not identify numeric vector columns.")
+        
+    X = df[vector_cols].values
+    n_samples = X.shape[0]
+    
+    dims = request.dimensions
+    if dims not in [2, 3]:
+        raise HTTPException(status_code=400, detail="Supported dimensions: 2 or 3.")
+        
+    algo = request.algorithm.lower()
+    
+    try:
+        n_components = min(dims, X.shape[1]) if algo == 'pca' else dims
+        if algo == "pca":
+            reducer = PCA(n_components=n_components)
+        elif algo == "tsne":
+            # t-SNE perplexity needs to be smaller than n_samples
+            perplexity = min(30.0, max(5.0, n_samples / 3))
+            reducer = TSNE(n_components=dims, perplexity=perplexity, random_state=42)
+        else:
+            raise HTTPException(status_code=400, detail="Algorithm must be 'pca' or 'tsne'.")
+            
+        reduced = reducer.fit_transform(X)
+        
+        # If input has fewer features than dimensions requested for PCA
+        if n_components < dims:
+            # Pad with zeros
+            pad = np.zeros((n_samples, dims - n_components))
+            reduced = np.hstack((reduced, pad))
+            
+        results = []
+        for i, row in enumerate(session_data):
+            results.append({
+                "id": row['id'],
+                "tag": row['tag'],
+                "message": row['message'],
+                "coords": reduced[i].tolist()
+            })
+            
+        return {"data": results}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Reduction error: {str(e)}")
+
+@app.post("/update_tag")
+async def update_tag(request: UpdateTagRequest):
+    global session_data
+    for row in session_data:
+        if str(row.get('id')) == request.id:
+            row['tag'] = request.tag
+            row['message'] = request.message
+            return {"status": "success", "id": request.id, "tag": request.tag, "message": request.message}
+            
+    raise HTTPException(status_code=404, detail="Node ID not found.")
+
+@app.get("/data")
+async def get_data():
+    return {"data": session_data}
+
+# Mount static files at the end to not shadow API routes
+app.mount("/", StaticFiles(directory="static", html=True), name="static")

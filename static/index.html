@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VectorViz - Embedding Explorer</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <h2>VectorViz</h2>
+                <p>Embeddings Explorer</p>
+            </div>
+            
+            <div class="control-group">
+                <h3>Data Upload</h3>
+                <div id="drop-zone" class="drop-zone">
+                    <p>Drag & Drop CSV / JSON here</p>
+                    <input type="file" id="file-input" accept=".csv,.json" hidden>
+                    <button class="btn-primary" onclick="document.getElementById('file-input').click()">Browse Files</button>
+                    <div id="upload-status" class="status-msg"></div>
+                </div>
+            </div>
+
+            <div class="control-group">
+                <h3>Configuration</h3>
+                <label for="algo-select">Algorithm</label>
+                <select id="algo-select" class="select-input">
+                    <option value="pca">PCA</option>
+                    <option value="tsne">t-SNE</option>
+                </select>
+
+                <label for="dim-select">Dimensions</label>
+                <select id="dim-select" class="select-input">
+                    <option value="2">2D</option>
+                    <option value="3">3D</option>
+                </select>
+
+                <button id="process-btn" class="btn-primary" disabled>Process Vectors</button>
+                <div id="process-status" class="status-msg"></div>
+            </div>
+            
+            <div class="control-group edit-panel" id="edit-panel" style="display: none;">
+                <h3>Edit Point</h3>
+                <label>ID</label>
+                <input type="text" id="edit-id" class="text-input" disabled>
+                
+                <label>Tag</label>
+                <input type="text" id="edit-tag" class="text-input" placeholder="e.g. Cluster A">
+                
+                <label>Message</label>
+                <textarea id="edit-message" class="text-input" rows="3" placeholder="Additional details..."></textarea>
+                
+                <button id="save-btn" class="btn-primary success">Save Changes</button>
+            </div>
+        </aside>
+
+        <!-- Main Workspace -->
+        <main class="workspace">
+            <div id="plot-container" class="plot-container"></div>
+            <div id="loading-overlay" class="loading-overlay" style="display: none;">
+                <div class="spinner"></div>
+                <p>Processing data...</p>
+            </div>
+        </main>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
