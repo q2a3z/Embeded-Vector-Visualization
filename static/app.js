@@ -196,6 +196,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 left: 40, right: 120, bottom: 40, top: 40,
                 containLabel: true
             };
+            option.toolbox = {
+                itemSize: 24,
+                right: 20,
+                bottom: 40,
+                orient: 'vertical',
+                feature: {
+                    brush: {
+                        type: ['rect', 'polygon', 'clear']
+                    }
+                }
+            };
+            option.brush = {};
             option.xAxis = {
                 type: 'value',
                 splitLine: { lineStyle: { color: '#334155' } },
@@ -217,6 +229,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (params.data && params.data.customData) {
                 const cd = params.data.customData;
 
+                editId.dataset.selectedIds = JSON.stringify([cd.id]);
                 editId.value = cd.id;
                 editTag.value = cd.tag;
                 editMessage.value = cd.msg;
@@ -226,45 +239,114 @@ document.addEventListener('DOMContentLoaded', () => {
                 saveBtn.disabled = false;
             }
         });
+
+        // Setup brush handler for range selection
+        chartInstance.on('brushSelected', (params) => {
+            const brushComponent = params.batch[0];
+            let selectedIds = [];
+            
+            if (brushComponent.selected) {
+                for (let i = 0; i < brushComponent.selected.length; i++) {
+                    const dataIndices = brushComponent.selected[i].dataIndex;
+                    const seriesIndex = brushComponent.selected[i].seriesIndex;
+                    const seriesData = option.series[seriesIndex].data;
+                    
+                    dataIndices.forEach(dataIndex => {
+                        const item = seriesData[dataIndex];
+                        if (item && item.customData) {
+                            selectedIds.push(item.customData.id);
+                        }
+                    });
+                }
+            }
+            
+            if (selectedIds.length > 0) {
+                editId.dataset.selectedIds = JSON.stringify(selectedIds);
+                if (selectedIds.length === 1) {
+                    const id = selectedIds[0];
+                    const pt = currentPlotData.find(p => p.id === id);
+                    editId.value = id;
+                    editTag.value = pt ? pt.tag : '';
+                    editMessage.value = pt ? pt.message : '';
+                } else {
+                    editId.value = `${selectedIds.length} Points Selected`;
+                    editTag.value = '';
+                    editMessage.value = '';
+                }
+                
+                editPanel.style.display = 'flex';
+                saveBtn.textContent = `Save Changes (${selectedIds.length})`;
+                saveBtn.disabled = false;
+            } else {
+                editId.dataset.selectedIds = "";
+                // Do not hide the panel so the user can easily re-select or adjust clear action if needed, or maybe leave it hidden
+            }
+        });
     }
 
     saveBtn.addEventListener('click', async () => {
-        const updatedId = editId.value;
         const updatedTag = editTag.value;
         const updatedMsg = editMessage.value;
+
+        let selectedIds = [];
+        if (editId.dataset.selectedIds) {
+            try {
+                selectedIds = JSON.parse(editId.dataset.selectedIds);
+            } catch(e) {}
+        } 
+        
+        if (selectedIds.length === 0 && editId.value && !editId.value.includes('Selected')) {
+            selectedIds = [editId.value];
+        }
+
+        if (selectedIds.length === 0) {
+            return;
+        }
 
         saveBtn.disabled = true;
         saveBtn.textContent = 'Saving...';
 
         try {
-            const res = await fetch('/update_tag', {
+            const isMultiple = selectedIds.length > 1;
+            const endpoint = isMultiple ? '/update_tags' : '/update_tag';
+            const bodyData = isMultiple 
+                ? { ids: selectedIds, tag: updatedTag, message: updatedMsg }
+                : { id: selectedIds[0], tag: updatedTag, message: updatedMsg };
+
+            const res = await fetch(endpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ id: updatedId, tag: updatedTag, message: updatedMsg })
+                body: JSON.stringify(bodyData)
             });
             const data = await res.json();
 
             if (res.ok) {
                 saveBtn.textContent = 'Saved!';
-                setTimeout(() => { saveBtn.textContent = 'Save Changes'; saveBtn.disabled = false; }, 2000);
+                setTimeout(() => { 
+                    saveBtn.textContent = isMultiple ? `Save Changes (${selectedIds.length})` : 'Save Changes'; 
+                    saveBtn.disabled = false; 
+                }, 2000);
 
                 // Update local data
-                const pt = currentPlotData.find(p => p.id === updatedId);
-                if (pt) {
-                    pt.tag = updatedTag;
-                    pt.message = updatedMsg;
-                    // Re-render plot to show changes
-                    renderPlot();
-                }
+                selectedIds.forEach(id => {
+                    const pt = currentPlotData.find(p => p.id === id);
+                    if (pt) {
+                        pt.tag = updatedTag;
+                        pt.message = updatedMsg;
+                    }
+                });
+                
+                // Re-render plot to show changes
+                renderPlot();
             } else {
                 alert('Failed to save: ' + (data.detail || 'Unknown error'));
                 saveBtn.disabled = false;
-                saveBtn.textContent = 'Save Changes';
+                saveBtn.textContent = isMultiple ? `Save Changes (${selectedIds.length})` : 'Save Changes';
             }
         } catch (e) {
             alert('Network error while saving.');
             saveBtn.disabled = false;
-            saveBtn.textContent = 'Save Changes';
+            saveBtn.textContent = isMultiple ? `Save Changes (${selectedIds.length})` : 'Save Changes';
         }
     });
 

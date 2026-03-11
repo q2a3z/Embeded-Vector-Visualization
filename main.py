@@ -2,6 +2,7 @@ from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from typing import List
 import pandas as pd
 import numpy as np
 import io
@@ -28,6 +29,11 @@ class ProcessRequest(BaseModel):
 
 class UpdateTagRequest(BaseModel):
     id: str
+    tag: str
+    message: str
+
+class UpdateTagsRequest(BaseModel):
+    ids: List[str]
     tag: str
     message: str
 
@@ -127,6 +133,21 @@ async def update_tag(request: UpdateTagRequest):
             return {"status": "success", "id": request.id, "tag": request.tag, "message": request.message}
             
     raise HTTPException(status_code=404, detail="Node ID not found.")
+
+@app.post("/update_tags")
+async def update_tags(request: UpdateTagsRequest):
+    global session_data
+    updated_count = 0
+    id_set = set(request.ids)
+    for row in session_data:
+        if str(row.get('id')) in id_set:
+            row['tag'] = request.tag
+            row['message'] = request.message
+            updated_count += 1
+            
+    if updated_count == 0:
+        raise HTTPException(status_code=404, detail="No matching Node IDs found.")
+    return {"status": "success", "updated_count": updated_count, "tag": request.tag, "message": request.message}
 
 @app.get("/data")
 async def get_data():
