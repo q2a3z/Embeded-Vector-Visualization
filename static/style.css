@@ -50,6 +50,7 @@ body {
     color: #fff;
     background: linear-gradient(90deg, #6366f1, #a855f7);
     -webkit-background-clip: text;
+    background-clip: text;
     -webkit-text-fill-color: transparent;
 }
 
@@ -232,4 +233,49 @@ textarea.text-input {
 @keyframes slideIn {
     from { opacity: 0; transform: translateY(20px); }
     to { opacity: 1; transform: translateY(0); }
+}
+
+.tag-color-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 8px;
+}
+
+.tag-color-picker {
+    appearance: none;
+    -webkit-appearance: none;
+    border: none;
+    width: 24px;
+    height: 24px;
+    min-width: 24px;
+    min-height: 24px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    cursor: pointer;
+    padding: 0;
+    overflow: hidden;
+    background: transparent;
+}
+
+.tag-color-picker::-webkit-color-swatch-wrapper {
+    padding: 0;
+}
+
+.tag-color-picker::-webkit-color-swatch {
+    border: none;
+    border-radius: 50%;
+}
+
+.tag-color-picker::-moz-color-swatch {
+    border: none;
+    border-radius: 50%;
+}
+
+.tag-name {
+    font-size: 13px;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }

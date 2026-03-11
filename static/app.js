@@ -19,6 +19,12 @@ document.addEventListener('DOMContentLoaded', () => {
     let currentDimensions = 2;
     let chartInstance = null;
 
+    const tagColorsPanel = document.getElementById('tag-colors-panel');
+    const tagColorsList = document.getElementById('tag-colors-list');
+    let tagColorMap = {};
+    const defaultColors = ['#5470c6', '#91cc75', '#fac858', '#ee6666', '#73c0de', '#3ba272', '#fc8452', '#9a60b4', '#ea7ccc'];
+    let colorIndex = 0;
+
     window.addEventListener('resize', () => {
         if (chartInstance) chartInstance.resize();
     });
@@ -76,6 +82,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 plotContainer.innerHTML = '';
                 editPanel.style.display = 'none';
+                tagColorsPanel.style.display = 'none';
+                tagColorMap = {};
+                colorIndex = 0;
             } else {
                 setStatus(uploadStatus, data.detail || 'Upload failed', true);
             }
@@ -129,12 +138,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
         currentPlotData.forEach((point, i) => {
             const t = point.tag || 'Unknown';
+            if (!tagColorMap[t]) {
+                tagColorMap[t] = defaultColors[colorIndex % defaultColors.length];
+                colorIndex++;
+            }
             if (!tracesMap[t]) {
                 tracesMap[t] = {
                     name: t,
                     type: currentDimensions === 3 ? 'scatter3D' : 'scatter',
                     symbolSize: currentDimensions === 3 ? 6 : 8,
-                    itemStyle: { opacity: 0.8 },
+                    itemStyle: { opacity: 0.8, color: tagColorMap[t] },
                     data: []
                 };
             }
@@ -239,6 +252,88 @@ document.addEventListener('DOMContentLoaded', () => {
                 saveBtn.disabled = false;
             }
         });
+
+        const tags = Object.keys(tracesMap);
+        if (tags.length > 0) {
+            tagColorsList.innerHTML = '';
+            tags.forEach(tag => {
+                const row = document.createElement('div');
+                row.className = 'tag-color-row';
+                row.innerHTML = `
+                    <input type="color" class="tag-color-picker" value="${tagColorMap[tag]}" data-tag="${tag}">
+                    <input type="text" class="text-input tag-name-input" value="${tag}" style="flex: 1; min-width: 0; padding: 6px; font-size: 13px;">
+                    <button class="btn-primary rename-btn" data-tag="${tag}" style="padding: 6px 10px; font-size: 12px; height: 32px; flex-shrink: 0;">Rename</button>
+                `;
+                tagColorsList.appendChild(row);
+            });
+            tagColorsPanel.style.display = 'flex';
+            tagColorsPanel.style.flexDirection = 'column'; // Ensure proper layout for control-group
+
+            const colorInputs = tagColorsList.querySelectorAll('.tag-color-picker');
+            colorInputs.forEach(input => {
+                input.addEventListener('input', (e) => {
+                    const changedTag = e.target.getAttribute('data-tag');
+                    const newColor = e.target.value;
+                    tagColorMap[changedTag] = newColor;
+
+                    const option = chartInstance.getOption();
+                    const seriesIndex = option.series.findIndex(s => s.name === changedTag);
+                    if (seriesIndex !== -1) {
+                        option.series[seriesIndex].itemStyle.color = newColor;
+                        chartInstance.setOption(option);
+                    }
+                });
+            });
+
+            const renameBtns = tagColorsList.querySelectorAll('.rename-btn');
+            renameBtns.forEach(btn => {
+                btn.addEventListener('click', async (e) => {
+                    const oldTag = e.target.getAttribute('data-tag');
+                    const row = e.target.closest('.tag-color-row');
+                    const newTag = row.querySelector('.tag-name-input').value.trim();
+                    
+                    if (!newTag || newTag === oldTag) return;
+                    
+                    btn.disabled = true;
+                    btn.textContent = '...';
+                    
+                    try {
+                        const res = await fetch('/rename_tag', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ old_tag: oldTag, new_tag: newTag })
+                        });
+                        
+                        if (res.ok) {
+                            // Update local point data tags
+                            currentPlotData.forEach(p => {
+                                if (p.tag === oldTag) p.tag = newTag;
+                            });
+                            
+                            // Propagate colors so the new tag color matches the old
+                            if (!tagColorMap[newTag]) {
+                                tagColorMap[newTag] = tagColorMap[oldTag];
+                            }
+                            delete tagColorMap[oldTag]; // cleanup old
+                            
+                            // Re-render plot and sidebar
+                            renderPlot();
+                        } else {
+                            const data = await res.json();
+                            alert('Failed to rename: ' + (data.detail || 'Unknown error'));
+                            btn.disabled = false;
+                            btn.textContent = 'Rename';
+                        }
+                    } catch (err) {
+                        alert('Network error while renaming');
+                        btn.disabled = false;
+                        btn.textContent = 'Rename';
+                    }
+                });
+            });
+        } else {
+            tagColorsPanel.style.display = 'none';
+        }
 
         // Setup brush handler for range selection
         chartInstance.on('brushSelected', (params) => {

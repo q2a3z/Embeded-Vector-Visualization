@@ -37,6 +37,10 @@ class UpdateTagsRequest(BaseModel):
     tag: str
     message: str
 
+class RenameTagRequest(BaseModel):
+    old_tag: str
+    new_tag: str
+
 @app.post("/upload")
 async def upload_data(file: UploadFile = File(...)):
     global session_data
@@ -148,6 +152,19 @@ async def update_tags(request: UpdateTagsRequest):
     if updated_count == 0:
         raise HTTPException(status_code=404, detail="No matching Node IDs found.")
     return {"status": "success", "updated_count": updated_count, "tag": request.tag, "message": request.message}
+
+@app.post("/rename_tag")
+async def rename_tag(request: RenameTagRequest):
+    global session_data
+    updated_count = 0
+    for row in session_data:
+        if row.get('tag') == request.old_tag:
+            row['tag'] = request.new_tag
+            updated_count += 1
+            
+    if updated_count == 0:
+        raise HTTPException(status_code=404, detail="Old tag not found.")
+    return {"status": "success", "updated_count": updated_count, "old_tag": request.old_tag, "new_tag": request.new_tag}
 
 @app.get("/data")
 async def get_data():
