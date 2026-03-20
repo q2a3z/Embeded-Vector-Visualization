@@ -7,9 +7,10 @@ import pandas as pd
 import numpy as np
 import io
 import uuid
+import re
 from sklearn.decomposition import PCA
 from sklearn.manifold import TSNE
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 import urllib.parse
 
 app = FastAPI(title="Embedded Vector Visualization", version="1.0.0")
@@ -24,6 +25,10 @@ app.add_middleware(
 
 # In-memory data store for the uploaded session
 session_data = []
+
+# Global database connection info for persistence
+db_engine_url = None
+db_table_name = None
 
 class ProcessRequest(BaseModel):
     algorithm: str # 'pca' or 'tsne'
@@ -54,7 +59,9 @@ class RenameTagRequest(BaseModel):
 
 @app.post("/upload")
 async def upload_data(file: UploadFile = File(...)):
-    global session_data
+    global session_data, db_engine_url, db_table_name
+    db_engine_url = None
+    db_table_name = None
     content = await file.read()
     try:
         if file.filename.endswith('.csv'):
@@ -83,7 +90,7 @@ async def upload_data(file: UploadFile = File(...)):
 
 @app.post("/connect_db")
 async def connect_db(request: DBConnectionRequest):
-    global session_data
+    global session_data, db_engine_url, db_table_name
     try:
         # Construct SQLAlchemy database URL
         if request.db_type == 'sqlite':
@@ -100,9 +107,16 @@ async def connect_db(request: DBConnectionRequest):
         engine = create_engine(db_url)
         
         query = request.query.strip()
+        table_name = None
         # If the user just typed a table name instead of a query, format it
         if " " not in query and not query.lower().startswith("select"):
+            table_name = query
             query = f"SELECT * FROM {query}"
+        else:
+            # Try to infer table name from simple SELECT * FROM table
+            m = re.match(r"(?i)^\s*select\s+\*\s+from\s+([a-zA-Z0-9_]+)\s*$", query)
+            if m:
+                table_name = m.group(1)
             
         with engine.connect() as conn:
             df = pd.read_sql(query, conn)
@@ -123,6 +137,8 @@ async def connect_db(request: DBConnectionRequest):
         df['message'] = df['message'].fillna('No message').astype(str)
         
         session_data = df.to_dict(orient='records')
+        db_engine_url = db_url
+        db_table_name = table_name
         return {"status": "success", "count": len(session_data), "message": f"Successfully loaded {len(session_data)} vectors from DB."}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Database connection error: {str(e)}")
@@ -192,18 +208,33 @@ async def process_vectors(request: ProcessRequest):
 
 @app.post("/update_tag")
 async def update_tag(request: UpdateTagRequest):
-    global session_data
+    global session_data, db_engine_url, db_table_name
     for row in session_data:
         if str(row.get('id')) == request.id:
             row['tag'] = request.tag
             row['message'] = request.message
-            return {"status": "success", "id": request.id, "tag": request.tag, "message": request.message}
+            
+            db_warning = None
+            if db_engine_url and db_table_name:
+                try:
+                    engine = create_engine(db_engine_url)
+                    with engine.begin() as conn:
+                        stmt = text(f"UPDATE {db_table_name} SET tag = :tag WHERE id = :id")
+                        conn.execute(stmt, {"tag": request.tag, "id": request.id})
+                except Exception as e:
+                    print(f"Database update error: {e}")
+                    db_warning = str(e)
+            
+            response = {"status": "success", "id": request.id, "tag": request.tag, "message": request.message}
+            if db_warning:
+                response["db_warning"] = db_warning
+            return response
             
     raise HTTPException(status_code=404, detail="Node ID not found.")
 
 @app.post("/update_tags")
 async def update_tags(request: UpdateTagsRequest):
-    global session_data
+    global session_data, db_engine_url, db_table_name
     updated_count = 0
     id_set = set(request.ids)
     for row in session_data:
@@ -214,11 +245,26 @@ async def update_tags(request: UpdateTagsRequest):
             
     if updated_count == 0:
         raise HTTPException(status_code=404, detail="No matching Node IDs found.")
-    return {"status": "success", "updated_count": updated_count, "tag": request.tag, "message": request.message}
+        
+    db_warning = None
+    if db_engine_url and db_table_name and request.ids:
+        try:
+            engine = create_engine(db_engine_url)
+            with engine.begin() as conn:
+                stmt = text(f"UPDATE {db_table_name} SET tag = :tag WHERE id = :id")
+                conn.execute(stmt, [{"tag": request.tag, "id": i} for i in request.ids])
+        except Exception as e:
+            print(f"Database update error: {e}")
+            db_warning = str(e)
+            
+    response = {"status": "success", "updated_count": updated_count, "tag": request.tag, "message": request.message}
+    if db_warning:
+        response["db_warning"] = db_warning
+    return response
 
 @app.post("/rename_tag")
 async def rename_tag(request: RenameTagRequest):
-    global session_data
+    global session_data, db_engine_url, db_table_name
     updated_count = 0
     for row in session_data:
         if row.get('tag') == request.old_tag:
@@ -227,7 +273,22 @@ async def rename_tag(request: RenameTagRequest):
             
     if updated_count == 0:
         raise HTTPException(status_code=404, detail="Old tag not found.")
-    return {"status": "success", "updated_count": updated_count, "old_tag": request.old_tag, "new_tag": request.new_tag}
+        
+    db_warning = None
+    if db_engine_url and db_table_name:
+        try:
+            engine = create_engine(db_engine_url)
+            with engine.begin() as conn:
+                stmt = text(f"UPDATE {db_table_name} SET tag = :new_tag WHERE tag = :old_tag")
+                conn.execute(stmt, {"new_tag": request.new_tag, "old_tag": request.old_tag})
+        except Exception as e:
+            print(f"Database update error: {e}")
+            db_warning = str(e)
+            
+    response = {"status": "success", "updated_count": updated_count, "old_tag": request.old_tag, "new_tag": request.new_tag}
+    if db_warning:
+        response["db_warning"] = db_warning
+    return response
 
 @app.get("/data")
 async def get_data():
