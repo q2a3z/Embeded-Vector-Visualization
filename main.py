@@ -8,6 +8,7 @@ import numpy as np
 import io
 import uuid
 import re
+import json
 from sklearn.decomposition import PCA
 from sklearn.manifold import TSNE
 from sqlalchemy import create_engine, text
@@ -57,6 +58,58 @@ class RenameTagRequest(BaseModel):
     old_tag: str
     new_tag: str
 
+def parse_vector(val):
+    if isinstance(val, str):
+        val = val.strip()
+        if val.startswith('[') and val.endswith(']'):
+            try:
+                return json.loads(val)
+            except:
+                pass
+    elif isinstance(val, list):
+        return val
+    elif isinstance(val, np.ndarray):
+        return val.tolist()
+    return None
+
+def standardize_dataframe(df):
+    for col in ['id', 'tag', 'message']:
+        if col not in df.columns:
+            if col == 'id':
+                df['id'] = [str(uuid.uuid4()) for _ in range(len(df))]
+            else:
+                df[col] = ''
+    
+    df['tag'] = df['tag'].fillna('Unknown').astype(str)
+    df['message'] = df['message'].fillna('No message').astype(str)
+    
+    array_col = None
+    for col in df.columns:
+        if col.lower() in ['embedding', 'vector', 'vec', 'features']:
+            sample = df[col].dropna().iloc[0] if len(df[col].dropna()) > 0 else None
+            if parse_vector(sample) is not None:
+                array_col = col
+                break
+                
+    if array_col:
+        df['vector_data'] = df[array_col].apply(parse_vector)
+        if array_col != 'vector_data':
+            df = df.drop(columns=[array_col])
+    else:
+        exclude_cols = ['id', 'tag', 'message']
+        for c in df.columns:
+            if c not in exclude_cols:
+                df[c] = pd.to_numeric(df[c], errors='ignore')
+        vector_cols = [c for c in df.columns if c not in exclude_cols and pd.api.types.is_numeric_dtype(df[c])]
+        
+        if vector_cols:
+            df['vector_data'] = df[vector_cols].values.tolist()
+            df = df.drop(columns=vector_cols)
+        else:
+            df['vector_data'] = None
+
+    return df
+
 @app.post("/upload")
 async def upload_data(file: UploadFile = File(...)):
     global session_data, db_engine_url, db_table_name
@@ -71,18 +124,7 @@ async def upload_data(file: UploadFile = File(...)):
         else:
             raise HTTPException(status_code=400, detail="Only CSV or JSON files are allowed.")
             
-        # Standardize metadata columns if they don't exist
-        for col in ['id', 'tag', 'message']:
-            if col not in df.columns:
-                if col == 'id':
-                    df['id'] = [str(uuid.uuid4()) for _ in range(len(df))]
-                else:
-                    df[col] = ''
-        
-        # Make sure tag and message are strings
-        df['tag'] = df['tag'].fillna('Unknown').astype(str)
-        df['message'] = df['message'].fillna('No message').astype(str)
-        
+        df = standardize_dataframe(df)
         session_data = df.to_dict(orient='records')
         return {"status": "success", "count": len(session_data), "message": f"Successfully loaded {len(session_data)} vectors."}
     except Exception as e:
@@ -124,18 +166,7 @@ async def connect_db(request: DBConnectionRequest):
         if df.empty:
             raise HTTPException(status_code=400, detail="Query returned zero rows.")
             
-        # Standardize metadata columns if they don't exist
-        for col in ['id', 'tag', 'message']:
-            if col not in df.columns:
-                if col == 'id':
-                    df['id'] = [str(uuid.uuid4()) for _ in range(len(df))]
-                else:
-                    df[col] = ''
-        
-        # Make sure tag and message are strings
-        df['tag'] = df['tag'].fillna('Unknown').astype(str)
-        df['message'] = df['message'].fillna('No message').astype(str)
-        
+        df = standardize_dataframe(df)
         session_data = df.to_dict(orient='records')
         db_engine_url = db_url
         db_table_name = table_name
@@ -151,21 +182,19 @@ async def process_vectors(request: ProcessRequest):
         
     df = pd.DataFrame(session_data)
     
-    # Try to identify numeric columns for vector data
-    # Assuming columns other than id, tag, message are vectors
-    exclude_cols = ['id', 'tag', 'message']
-    
-    # Attempt to cast object/string columns to numeric
-    for c in df.columns:
-        if c not in exclude_cols:
-            df[c] = pd.to_numeric(df[c], errors='ignore')
-            
-    vector_cols = [c for c in df.columns if c not in exclude_cols and pd.api.types.is_numeric_dtype(df[c])]
-    
-    if not vector_cols:
-        raise HTTPException(status_code=400, detail="Could not identify numeric vector columns.")
+    if 'vector_data' not in df.columns or df['vector_data'].isnull().any():
+        raise HTTPException(status_code=400, detail="Missing or invalid vector data.")
         
-    X = df[vector_cols].values
+    vector_lengths = df['vector_data'].apply(lambda x: len(x) if isinstance(x, list) else 0)
+    unique_lengths = vector_lengths.unique()
+    
+    if len(unique_lengths) > 1:
+        raise HTTPException(status_code=400, detail=f"Inconsistent vector sizes found: {unique_lengths.tolist()}")
+    
+    if unique_lengths[0] == 0:
+        raise HTTPException(status_code=400, detail="Vectors are empty.")
+        
+    X = np.stack(df['vector_data'].values)
     n_samples = X.shape[0]
     
     dims = request.dimensions
