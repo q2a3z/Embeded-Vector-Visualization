@@ -1,5 +1,18 @@
 version: "3.8"
 services:
+  db:
+    image: postgres:15
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_DB=testdb
+    ports:
+      - "5432:5432"
+    networks:
+      - app-network
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
   app:
     build: .
     ports:
@@ -7,5 +20,18 @@ services:
     volumes:
       - ./static:/app/static
       - ./main.py:/app/main.py
+      - ./create_test_db.py:/app/create_test_db.py
+      - ./sample_data.csv:/app/sample_data.csv
     environment:
       - PYTHONUNBUFFERED=1
+    depends_on:
+      - db
+    networks:
+      - app-network
+
+networks:
+  app-network:
+    driver: bridge
+
+volumes:
+  postgres_data:

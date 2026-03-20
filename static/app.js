@@ -9,6 +9,17 @@ document.addEventListener('DOMContentLoaded', () => {
     const loadingOverlay = document.getElementById('loading-overlay');
     const plotContainer = document.getElementById('plot-container');
 
+    const dbType = document.getElementById('db-type');
+    const dbCredentialsWrapper = document.getElementById('db-credentials-wrapper');
+    const dbHost = document.getElementById('db-host');
+    const dbPort = document.getElementById('db-port');
+    const dbUser = document.getElementById('db-user');
+    const dbPass = document.getElementById('db-pass');
+    const dbName = document.getElementById('db-name');
+    const dbQuery = document.getElementById('db-query');
+    const connectDbBtn = document.getElementById('connect-db-btn');
+    const dbStatus = document.getElementById('db-status');
+
     const editPanel = document.getElementById('edit-panel');
     const editId = document.getElementById('edit-id');
     const editTag = document.getElementById('edit-tag');
@@ -74,6 +85,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             if (res.ok) {
                 setStatus(uploadStatus, data.message);
+                showToast('File uploaded successfully!', 'success');
                 processBtn.disabled = false;
                 // Clear previous plot if any
                 if (chartInstance) {
@@ -87,11 +99,129 @@ document.addEventListener('DOMContentLoaded', () => {
                 colorIndex = 0;
             } else {
                 setStatus(uploadStatus, data.detail || 'Upload failed', true);
+                showToast(`Upload failed: ${data.detail || 'Unknown error'}`, 'error');
             }
         } catch (e) {
             setStatus(uploadStatus, 'Network error', true);
+            showToast('Network error during upload', 'error');
         }
     }
+
+    dbType.addEventListener('change', () => {
+        if (dbType.value === 'sqlite') {
+            dbCredentialsWrapper.style.display = 'none';
+        } else {
+            dbCredentialsWrapper.style.display = 'flex';
+        }
+    });
+
+    connectDbBtn.addEventListener('click', async () => {
+        const payload = {
+            db_type: dbType.value,
+            host: dbHost.value,
+            port: dbPort.value,
+            user: dbUser.value,
+            password: dbPass.value,
+            database: dbName.value,
+            query: dbQuery.value
+        };
+
+        // Reset old errors
+        const allFields = [dbType, dbHost, dbPort, dbUser, dbPass, dbName, dbQuery];
+        allFields.forEach(el => el.classList.remove('error-field'));
+
+        let hasError = false;
+
+        // Frontend validation
+        if (payload.db_type === 'sqlite') {
+            if (!payload.database) { dbName.classList.add('error-field'); hasError = true; }
+        } else {
+            if (!payload.host) { dbHost.classList.add('error-field'); hasError = true; }
+            if (!payload.user) { dbUser.classList.add('error-field'); hasError = true; }
+            if (!payload.database) { dbName.classList.add('error-field'); hasError = true; }
+        }
+        
+        if (!payload.query) { dbQuery.classList.add('error-field'); hasError = true; }
+
+        // Remove error field when user types something
+        allFields.forEach(el => {
+            const removeFunc = () => { el.classList.remove('error-field'); el.removeEventListener('input', removeFunc); };
+            el.addEventListener('input', removeFunc);
+        });
+
+        if (hasError) {
+            setStatus(dbStatus, 'Please fill in required fields.', true);
+            showToast('Please fill in required fields.', 'error');
+            return;
+        }
+
+        setStatus(dbStatus, 'Connecting & fetching...');
+        const originalBtnText = connectDbBtn.textContent;
+        connectDbBtn.textContent = 'Connecting...';
+        connectDbBtn.disabled = true;
+
+        try {
+            const res = await fetch('/connect_db', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+
+            if (res.ok) {
+                setStatus(dbStatus, data.message);
+                showToast('Database Connected Successfully!', 'success');
+                connectDbBtn.textContent = 'Connected!';
+                connectDbBtn.classList.add('success');
+                setTimeout(() => {
+                    connectDbBtn.textContent = originalBtnText;
+                    connectDbBtn.classList.remove('success');
+                }, 2000);
+                
+                processBtn.disabled = false;
+                if (chartInstance) {
+                    chartInstance.dispose();
+                    chartInstance = null;
+                }
+                plotContainer.innerHTML = '';
+                editPanel.style.display = 'none';
+                tagColorsPanel.style.display = 'none';
+                tagColorMap = {};
+                colorIndex = 0;
+            } else {
+                const errText = (data.detail || 'Connection failed').toLowerCase();
+                setStatus(dbStatus, data.detail || 'Connection failed', true);
+                showToast(`Connection failed: ${data.detail || 'Unknown Error'}`, 'error');
+                
+                connectDbBtn.textContent = originalBtnText;
+                connectDbBtn.classList.add('error-btn');
+                setTimeout(() => connectDbBtn.classList.remove('error-btn'), 2000);
+
+                // Backend error heuristics to highlight specific fields
+                if (errText.includes('password') || errText.includes('authentication') || errText.includes('access denied')) {
+                    dbPass.classList.add('error-field');
+                    dbUser.classList.add('error-field');
+                } else if (errText.includes('host') || errText.includes('port') || errText.includes('connection refused') || errText.includes('timeout')) {
+                    dbHost.classList.add('error-field');
+                    dbPort.classList.add('error-field');
+                } else if (errText.includes('database') && (errText.includes('exist') || errText.includes('unknown'))) {
+                    dbName.classList.add('error-field');
+                } else if (errText.includes('relation') || errText.includes('table') || errText.includes('syntax') || errText.includes('sql')) {
+                    dbQuery.classList.add('error-field');
+                }
+            }
+        } catch (e) {
+            console.error("Connection try failed:", e);
+            setStatus(dbStatus, e.message || 'Network error', true);
+            showToast(`Connection error: ${e.message || 'Check console'}`, 'error');
+            
+            connectDbBtn.textContent = originalBtnText;
+            connectDbBtn.classList.add('error-btn');
+            setTimeout(() => connectDbBtn.classList.remove('error-btn'), 2000);
+        } finally {
+            connectDbBtn.disabled = false;
+        }
+    });
 
     processBtn.addEventListener('click', async () => {
         const algo = algoSelect.value;
@@ -459,5 +589,25 @@ document.addEventListener('DOMContentLoaded', () => {
         el.textContent = msg;
         if (isError) el.classList.add('error');
         else el.classList.remove('error');
+    }
+
+    function showToast(message, type = 'success') {
+        let toastContainer = document.getElementById('toast-container');
+        if (!toastContainer) return;
+
+        const toast = document.createElement('div');
+        toast.className = `toast toast-${type}`;
+        toast.textContent = message;
+
+        toastContainer.appendChild(toast);
+
+        // trigger animation
+        setTimeout(() => toast.classList.add('show'), 10);
+
+        // remove after 4s
+        setTimeout(() => {
+            toast.classList.remove('show');
+            setTimeout(() => toast.remove(), 400);
+        }, 4000);
     }
 });

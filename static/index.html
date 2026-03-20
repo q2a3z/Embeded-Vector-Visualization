@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>VectorViz - Embedding Explorer</title>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=2">
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/echarts-gl@2.0.9/dist/echarts-gl.min.js"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
@@ -29,6 +29,36 @@
                         Files</button>
                     <div id="upload-status" class="status-msg"></div>
                 </div>
+            </div>
+
+            <div class="control-group">
+                <h3>Database Connection</h3>
+                <label for="db-type">Type</label>
+                <select id="db-type" class="select-input">
+                    <option value="postgresql">PostgreSQL</option>
+                    <option value="mysql">MySQL</option>
+                    <option value="sqlite">SQLite</option>
+                </select>
+                
+                <div id="db-credentials-wrapper" style="display: flex; flex-direction: column; gap: 12px;">
+                    <label>Host</label>
+                    <input type="text" id="db-host" class="text-input" placeholder="db">
+                    <label>Port</label>
+                    <input type="text" id="db-port" class="text-input" placeholder="5432">
+                    <label>Username</label>
+                    <input type="text" id="db-user" class="text-input" placeholder="postgres">
+                    <label>Password</label>
+                    <input type="password" id="db-pass" class="text-input" placeholder="password">
+                </div>
+                
+                <label>Database / File Path</label>
+                <input type="text" id="db-name" class="text-input" placeholder="my_database">
+                
+                <label>Table Name or Query</label>
+                <textarea id="db-query" class="text-input" rows="2" placeholder="SELECT * FROM vectors"></textarea>
+
+                <button id="connect-db-btn" class="btn-primary">Connect & Fetch</button>
+                <div id="db-status" class="status-msg"></div>
             </div>
 
             <div class="control-group">
@@ -79,7 +109,8 @@
         </main>
     </div>
 
-    <script src="app.js"></script>
+    <div id="toast-container" class="toast-container"></div>
+    <script src="app.js?v=2"></script>
 </body>
 
 </html>

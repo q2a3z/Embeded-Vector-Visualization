@@ -9,6 +9,8 @@ import io
 import uuid
 from sklearn.decomposition import PCA
 from sklearn.manifold import TSNE
+from sqlalchemy import create_engine
+import urllib.parse
 
 app = FastAPI(title="Embedded Vector Visualization", version="1.0.0")
 
@@ -26,6 +28,15 @@ session_data = []
 class ProcessRequest(BaseModel):
     algorithm: str # 'pca' or 'tsne'
     dimensions: int # 2 or 3
+
+class DBConnectionRequest(BaseModel):
+    db_type: str # 'postgresql', 'mysql', or 'sqlite'
+    host: str = ""
+    port: str = ""
+    user: str = ""
+    password: str = ""
+    database: str = ""
+    query: str
 
 class UpdateTagRequest(BaseModel):
     id: str
@@ -70,6 +81,52 @@ async def upload_data(file: UploadFile = File(...)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.post("/connect_db")
+async def connect_db(request: DBConnectionRequest):
+    global session_data
+    try:
+        # Construct SQLAlchemy database URL
+        if request.db_type == 'sqlite':
+            # For sqlite, database field acts as the file path
+            db_url = f"sqlite:///{request.database}"
+        else:
+            # PostgreSQL or MySQL
+            encoded_pwd = urllib.parse.quote_plus(request.password) if request.password else ""
+            driver = "postgresql+psycopg2" if request.db_type == 'postgresql' else "mysql+pymysql"
+            # Optional port
+            port_str = f":{request.port}" if request.port else ""
+            db_url = f"{driver}://{request.user}:{encoded_pwd}@{request.host}{port_str}/{request.database}"
+            
+        engine = create_engine(db_url)
+        
+        query = request.query.strip()
+        # If the user just typed a table name instead of a query, format it
+        if " " not in query and not query.lower().startswith("select"):
+            query = f"SELECT * FROM {query}"
+            
+        with engine.connect() as conn:
+            df = pd.read_sql(query, conn)
+            
+        if df.empty:
+            raise HTTPException(status_code=400, detail="Query returned zero rows.")
+            
+        # Standardize metadata columns if they don't exist
+        for col in ['id', 'tag', 'message']:
+            if col not in df.columns:
+                if col == 'id':
+                    df['id'] = [str(uuid.uuid4()) for _ in range(len(df))]
+                else:
+                    df[col] = ''
+        
+        # Make sure tag and message are strings
+        df['tag'] = df['tag'].fillna('Unknown').astype(str)
+        df['message'] = df['message'].fillna('No message').astype(str)
+        
+        session_data = df.to_dict(orient='records')
+        return {"status": "success", "count": len(session_data), "message": f"Successfully loaded {len(session_data)} vectors from DB."}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Database connection error: {str(e)}")
+
 @app.post("/process")
 async def process_vectors(request: ProcessRequest):
     global session_data
@@ -81,6 +138,12 @@ async def process_vectors(request: ProcessRequest):
     # Try to identify numeric columns for vector data
     # Assuming columns other than id, tag, message are vectors
     exclude_cols = ['id', 'tag', 'message']
+    
+    # Attempt to cast object/string columns to numeric
+    for c in df.columns:
+        if c not in exclude_cols:
+            df[c] = pd.to_numeric(df[c], errors='ignore')
+            
     vector_cols = [c for c in df.columns if c not in exclude_cols and pd.api.types.is_numeric_dtype(df[c])]
     
     if not vector_cols:
