@@ -20,8 +20,6 @@ services:
     volumes:
       - ./static:/app/static
       - ./main.py:/app/main.py
-      - ./create_test_db.py:/app/create_test_db.py
-      - ./sample_data.csv:/app/sample_data.csv
     environment:
       - PYTHONUNBUFFERED=1
     depends_on:

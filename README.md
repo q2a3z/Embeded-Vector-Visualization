@@ -5,21 +5,21 @@ A web-based tool to interactively explore and visualize high-dimensional embedde
 ## Features
 
 - **Dimensionality Reduction**: Supports reducing dimensions to **2D** and **3D** using PCA and t-SNE algorithms.
-- **Data Formats**: Easily load high-dimensional data via `.csv` or `.json` file formats.
+- **Data Integration**: Load high-dimensional data via `.csv`/`.json` file uploads, or connect directly to PostgreSQL, MySQL, and SQLite databases.
 - **Interactive Visualization**: ECharts-powered front-end with drag-and-drop functionality for smooth user operations.
-- **Tag Management**: Directly edit tags and details of specific nodes/clusters in the visualization workspace.
-- **Containerized**: Deployed ready using Docker and Docker Compose.
+- **Tag Management**: Directly edit tags and details of specific nodes/clusters. Tag updates can be automatically synchronized back to the connected database.
+- **Containerized**: Deploy ready using Docker and Docker Compose (includes a `pgvector` PostgreSQL instance out-of-the-box).
 
 ## Tech Stack
 
 - **Backend (Python)**:
   - Framework: [FastAPI](https://fastapi.tiangolo.com/) (uvicorn)
-  - Data Processing pipeline powered by `pandas`, `numpy`, and `scikit-learn`.
+  - Data Processing pipeline powered by `pandas`, `numpy`, `scikit-learn`, and `SQLAlchemy`.
 - **Frontend (HTML/JS/CSS)**:
   - Responsive pure HTML/JS vanilla stack.
   - Interactive charts driven by [ECharts](https://echarts.apache.org/) and `echarts-gl`.
 - **Deployment**:
-  - `Docker` + `docker-compose` setup out-of-the-box.
+  - `Docker` + `docker-compose` setup out-of-the-box (includes a `pgvector` PostgreSQL database).
 
 ## Getting Started
 
@@ -58,9 +58,9 @@ Ensure you have [Docker](https://docs.docker.com/get-docker/) and [Docker Compos
 
 ## How to Use
 
-1. **Upload Data:** Drag & drop a `.csv` or `.json` file containing vectors into the designated drop zone. Note that the data structure needs numeric columns for modeling along with optional identifying columns.
+1. **Upload Data or Connect DB:** Drag & drop a `.csv` or `.json` file containing vectors into the designated drop zone. Alternatively, use the explicit "Connect to Database" feature to query data directly from PostgreSQL, MySQL, or SQLite. Note that the data structure needs numeric columns for modeling along with optional identifying columns (like `id`, `tag`, `message`).
 2. **Process Vectors:** Select the specific algorithm (`PCA` or `t-SNE`) and target dimensions (`2D` or `3D`) using the sidebar and hit "Process Vectors".
-3. **Explore and Tag:** Explore data clusters through the scatterplot visualization and assign color-coded tags and semantic remarks using the points' specific properties.
+3. **Explore and Tag:** Explore data clusters through the scatterplot visualization and assign color-coded tags and semantic remarks using the points' specific properties. If a database is connected, tagging updates will reflect directly in the database.
 
 ## Application Architecture Framework
 The backend consumes incoming datasets, appends missing structural columns (`id`, `tag`, `message`) when necessary, limits reduction models (e.g. t-SNE perplexity calibration), formats coordinate data arrays based on dimensionality targets, and supplies normalized responses for visualization plotting schemas. All interactive states process locally and reflect the dynamic tags dynamically rendering color associations mapped by ECharts configurations.
